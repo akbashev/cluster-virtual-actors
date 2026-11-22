@@ -53,14 +53,16 @@ public enum VirtualActorReferenceError: Error, Codable, Sendable {
 extension ActorMetadataKeys {
   /// Marks a reference to a virtual actor, made by ``ClusterVirtualActorsPlugin/reference(identifiedBy:dependency:)``.
   var virtualActor: Key<VirtualActorAddress> { "$virtualActor" }
+  /// Marks an instance of a virtual actor, with which one it is. It stays on the node it runs on.
+  var virtualActorInstance: Key<VirtualActorID> { "$virtualActorInstance" }
 }
 
 extension ClusterSystem.ActorID {
-  /// The virtual actor this is a reference to, `nil` for any other actor. References to the same
-  /// virtual actor made on different nodes, or before and after a restart, are different IDs: this
-  /// is what they share.
+  /// The virtual actor this is a reference to, or an instance of where it runs; `nil` for any other
+  /// actor. References to the same virtual actor made on different nodes, or before and after a
+  /// restart, and its instances, are different IDs: this is what they share.
   public var virtualActorID: VirtualActorID? {
-    self.metadata.virtualActor?.id
+    self.metadata.virtualActor?.id ?? self.metadata.virtualActorInstance
   }
 }
 

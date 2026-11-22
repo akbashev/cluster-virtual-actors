@@ -24,6 +24,11 @@ struct StableReferenceTests {
       self.count += 1
       return Count(value: self.count, handledBy: self.id)
     }
+
+    /// Which virtual actor it is, as its own ID says.
+    distributed func virtualID() -> VirtualActorID? {
+      self.id.virtualActorID
+    }
   }
 
   /// A count, and the incarnation that handled the call.
@@ -200,6 +205,9 @@ struct StableReferenceTests {
     #expect(fromFirst.id != fromSecond.id)
     #expect(fromFirst.id.virtualActorID == id)
     #expect(fromSecond.id.virtualActorID == id)
+    // The actor itself says so too, on whichever node it runs.
+    #expect(try await fromFirst.virtualID() == id)
+    #expect(try await fromSecond.virtualID() == id)
     // Both reach the one actor.
     #expect(try await fromFirst.increment().value == 1)
     #expect(try await fromSecond.increment().value == 2)

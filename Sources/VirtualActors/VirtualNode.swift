@@ -28,6 +28,10 @@ distributed public actor VirtualNode: Routable {
     dependency: D
   ) async throws -> A {
     let actor = try await A.spawn(on: self.actorSystem, dependency: dependency)
+    // Its own ID says which virtual actor it is, as a reference to it does.
+    if actor.id.metadata.virtualActorInstance == nil {
+      actor.id.metadata.virtualActorInstance = id
+    }
     self.storage.insertActor(actor, identifiedBy: id)
     return actor
   }
