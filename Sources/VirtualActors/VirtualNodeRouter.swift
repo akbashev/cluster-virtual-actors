@@ -41,12 +41,24 @@ distributed actor VirtualNodeRouter: LifecycleWatch, ClusterSingleton {
       return
     }
 
-    self.listeningTask = Task {
-      for await virtualNode in await self.actorSystem.receptionist.listing(of: VirtualNode.key) {
-        guard !Task.isCancelled else { return }
-        await self.add(node: virtualNode)
+    // It doesn't keep the router alive: handed over, the router must go, so the next one on this
+    // node can take its name.
+    self.listeningTask = Task { [weak self, actorSystem] in
+      for await virtualNode in await actorSystem.receptionist.listing(of: VirtualNode.key) {
+        guard !Task.isCancelled, let self else { return }
+        await self.whenLocal { await $0.add(node: virtualNode) }
       }
     }
+  }
+
+  /// How many nodes it places actors on.
+  var knownNodes: Int { self.virtualNodes.nodes.count }
+
+  /// Handed over to another node: it stops looking for nodes.
+  func passivateSingleton() async {
+    self.listeningTask?.cancel()
+    self.listeningTask = nil
+    for node in self.virtualNodes.nodes { self.unwatchTermination(of: node) }
   }
 
   private func add(node virtualNode: VirtualNode) async {
