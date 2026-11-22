@@ -12,12 +12,12 @@ public actor ClusterVirtualActorsPlugin {
 
   private enum State {
     case stopped
-    case running(ClusterSystem, VirtualNodeRouter)
+    case running(ClusterSystem, VirtualNodeRouter, forgettingNodes: Task<Void, Never>)
   }
 
   /// Its system and router, while it runs.
   private func running() throws(VirtualActorError) -> (actorSystem: ClusterSystem, router: VirtualNodeRouter) {
-    guard case .running(let actorSystem, let router) = self.state else { throw .notRunning }
+    guard case .running(let actorSystem, let router, _) = self.state else { throw .notRunning }
     return (actorSystem, router)
   }
   private let replicationFactor: UInt64
@@ -71,6 +71,12 @@ public actor ClusterVirtualActorsPlugin {
     let location = try await address.instanceID(using: router)
     self.locations[address.id] = location
     return (actorSystem, location)
+  }
+
+  /// Forgets every actor that ran on `node`, once the cluster says the node is gone: a call to an
+  /// actor there doesn't come back as a dead letter, so it would never be forgotten.
+  private func forgetActors(on node: Cluster.Node) {
+    self.locations = self.locations.filter { $0.value.node != node }
   }
 
   /// Forgets that the actor at `id` runs at `location`, after a call found it gone.
@@ -163,10 +169,17 @@ extension ClusterVirtualActorsPlugin: ActorLifecyclePlugin {
         idleTimeoutSettings: idleTimeoutSettings
       )
     }
-    self.state = .running(system, router)
+    let forgettingNodes = Task { [weak self] in
+      for await event in system.cluster.events {
+        guard case .membershipChange(let change) = event, change.status.isAtLeast(.down) else { continue }
+        await self?.forgetActors(on: change.node)
+      }
+    }
+    self.state = .running(system, router, forgettingNodes: forgettingNodes)
   }
 
   public func stop(_ system: ClusterSystem) async {
+    if case .running(_, _, let forgettingNodes) = self.state { forgettingNodes.cancel() }
     self.state = .stopped
   }
 
@@ -189,7 +202,7 @@ extension ClusterVirtualActorsPlugin: ActorLifecyclePlugin {
   /// between the check and the use (shutdown race).
   private func cleanAfterResign(_ id: ClusterSystem.ActorID) async {
     self.locations = self.locations.filter { $0.value != id }
-    guard case .running(_, let router) = self.state else { return }
+    guard case .running(_, let router, _) = self.state else { return }
     try? await router.cleanActor(identifiedBy: id)
   }
 }

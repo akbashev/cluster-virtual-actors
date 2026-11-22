@@ -121,6 +121,53 @@ struct StableReferenceTests {
     #expect(try await remoteKeeper.increment().value == 1)
   }
 
+  /// A reference kept on one node, to an actor that ran on another: when that node is gone and a
+  /// new one starts in its place, a call through the same reference activates the actor there.
+  @Test
+  func referenceKeptOnAnotherNode_reachesTheActorAfterItsNodeRestarts() async throws {
+    func system(_ name: String, port: Int) async -> ClusterSystem {
+      await ClusterSystem(name) {
+        $0.bindPort = port
+        $0.autoLeaderElection = .lowestReachable(minNumberOfMembers: 1)
+        $0.plugins.install(plugin: ClusterSingletonPlugin())
+        let plugin = ClusterVirtualActorsPlugin.configuring(&$0, replicationFactor: 10)
+        $0.plugins.install(plugin: plugin)
+      }
+    }
+    let keeping = await system("restart-keeping", port: 2736)
+    var hosting = await system("restart-hosting", port: 2737)
+    defer {
+      _ = try? keeping.shutdown()
+      _ = try? hosting.shutdown()
+    }
+    // Only the hosting node runs virtual actors.
+    var virtualNode = await VirtualNode(actorSystem: hosting)
+    keeping.cluster.join(endpoint: keeping.cluster.endpoint)
+    hosting.cluster.join(endpoint: keeping.cluster.endpoint)
+    try await keeping.cluster.waitFor(hosting.cluster.node, .up, within: .seconds(10))
+
+    let counter: Counter = try await keeping.virtualActors.getActor(
+      identifiedBy: VirtualActorID(rawValue: "counter-restarted"),
+      dependency: Counter.None()
+    )
+    let before = try await counter.increment()
+    #expect(before.value == 1)
+    #expect(before.handledBy.node == hosting.cluster.node)
+
+    try hosting.shutdown()
+    try await hosting.terminated
+    hosting = await system("restart-hosting-again", port: 2737)
+    virtualNode = await VirtualNode(actorSystem: hosting)
+    hosting.cluster.join(endpoint: keeping.cluster.endpoint)
+    try await keeping.cluster.waitFor(hosting.cluster.node, .up, within: .seconds(20))
+
+    // A new instance on the new node: the count was only in memory, so it starts over.
+    let after = try await counter.increment()
+    #expect(after.value == 1)
+    #expect(after.handledBy.node == hosting.cluster.node)
+    _ = virtualNode
+  }
+
   /// Two nodes' references to one virtual actor are different IDs, which share its virtual ID; an
   /// actor that isn't virtual has none.
   @Test
