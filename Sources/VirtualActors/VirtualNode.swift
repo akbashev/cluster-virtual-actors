@@ -5,7 +5,9 @@ import Logging
 
 distributed public actor VirtualNode: Routable {
 
-  nonisolated var address: Cluster.Node { self.actorSystem.cluster.node }
+  /// The node it runs on. Read from its ID, so a reference to it on another node says the same:
+  /// the reference's actor system is the node holding the reference.
+  nonisolated var address: Cluster.Node { self.id.node }
 
   private var storage: ActorStorage = ActorStorage()
 
