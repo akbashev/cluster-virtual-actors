@@ -11,6 +11,12 @@ distributed public actor VirtualNode: Routable {
 
   private var storage: ActorStorage = ActorStorage()
 
+  /// What this node has, for actors whose placement needs it.
+  private let tags: Set<NodeTag>
+
+  /// What this node has: asked by the router when it adds the node.
+  distributed func advertisedTags() -> Set<NodeTag> { self.tags }
+
   distributed public func findActor<A: VirtualActor>(identifiedBy id: VirtualActorID) throws -> A {
     guard let actor = self.storage.getActor(identifiedBy: id) else { throw VirtualNodeError.actorIsMissing }
     guard let actor = actor as? A else { throw VirtualNodeError.typeMismatch }
@@ -75,10 +81,14 @@ distributed public actor VirtualNode: Routable {
     try await self.actorSystem.terminated
   }
 
+  /// - Parameter tags: What this node has, such as `apple` where Apple's frameworks are: an actor
+  ///   type that requires a tag runs only on nodes with it.
   public init(
-    actorSystem: ClusterSystem
+    actorSystem: ClusterSystem,
+    tags: Set<NodeTag> = []
   ) async {
     self.actorSystem = actorSystem
+    self.tags = tags
     await actorSystem
       .receptionist
       .checkIn(self, with: Self.key)

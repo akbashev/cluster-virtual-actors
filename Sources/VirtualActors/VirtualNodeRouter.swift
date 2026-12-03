@@ -9,10 +9,12 @@ distributed actor VirtualNodeRouter: LifecycleWatch, ClusterSingleton {
     case noNodesAvailable
     case noActorsAvailable
     case actorHostUnavailable
+    /// The actor's type requires these tags, and no node has them all.
+    case noEligibleNode(Set<NodeTag>)
   }
 
-  // Hash ring of nodes. `Virtual` here is part of `VirtualActor` term.
-  private var virtualNodes: HashRing<VirtualNode>
+  // Hash rings of nodes, one for each placement asked for. `Virtual` here is part of `VirtualActor` term.
+  private var virtualNodes: PlacementRings<VirtualNode>
   private struct Registration {
     let virtualID: VirtualActorID
     let hostID: ClusterSystem.ActorID
@@ -30,7 +32,7 @@ distributed actor VirtualNodeRouter: LifecycleWatch, ClusterSingleton {
 
   func terminated(actor id: ActorID) async {
     for node in self.virtualNodes.nodes where node.id == id {
-      self.virtualNodes.removeNode(node)
+      self.virtualNodes.remove(node)
     }
     self.registrations = self.registrations.filter { $0.value.hostID != id }
   }
@@ -62,7 +64,11 @@ distributed actor VirtualNodeRouter: LifecycleWatch, ClusterSingleton {
   }
 
   private func add(node virtualNode: VirtualNode) async {
-    self.virtualNodes.addNode(virtualNode)
+    if !self.virtualNodes.nodes.contains(virtualNode) {
+      // A node that can't say what it has is given only actors that need nothing.
+      let tags = (try? await virtualNode.advertisedTags()) ?? []
+      self.virtualNodes.add(virtualNode, tags: tags)
+    }
     self.watchTermination(of: virtualNode)
     try? await virtualNode.updateTimeoutSettings(self.idleTimeoutSettings)
     for placement in (try? await virtualNode.actorPlacements()) ?? [] {
@@ -78,8 +84,8 @@ distributed actor VirtualNodeRouter: LifecycleWatch, ClusterSingleton {
   /// therefore arrive after a node has checked in but before the listing
   /// task has added it to the ring. Refresh the ring from the receptionist's
   /// current state before reporting that no node is available.
-  private func node(for id: VirtualActorID) async -> VirtualNode? {
-    if let node = self.virtualNodes.getNode(for: id.rawValue) {
+  private func node(for id: VirtualActorID, placement: Placement) async throws -> VirtualNode {
+    if case .node(let node) = self.virtualNodes.node(for: id.rawValue, placement: placement) {
       return node
     }
 
@@ -87,7 +93,11 @@ distributed actor VirtualNodeRouter: LifecycleWatch, ClusterSingleton {
       await self.add(node: node)
     }
 
-    return self.virtualNodes.getNode(for: id.rawValue)
+    switch self.virtualNodes.node(for: id.rawValue, placement: placement) {
+    case .node(let node): return node
+    case .noNodes: throw Error.noNodesAvailable
+    case .noEligibleNode(let tags): throw Error.noEligibleNode(tags)
+    }
   }
 
   private func node(withID id: ClusterSystem.ActorID) async -> VirtualNode? {
@@ -123,7 +133,7 @@ distributed actor VirtualNodeRouter: LifecycleWatch, ClusterSingleton {
       }
     }
 
-    guard let node = await self.node(for: id) else { throw Error.noNodesAvailable }
+    let node = try await self.node(for: id, placement: A.placement)
 
     let task = self.getTaskForActor(
       actorType: A.self,
@@ -234,7 +244,7 @@ distributed actor VirtualNodeRouter: LifecycleWatch, ClusterSingleton {
     idleTimeoutSettings: VirtualNode.IdleTimeoutSettings
   ) async {
     self.actorSystem = actorSystem
-    self.virtualNodes = .init(virtualNodesCount: UInt64(replicationFactor))
+    self.virtualNodes = PlacementRings(virtualNodesCount: UInt64(replicationFactor))
     self.idleTimeoutSettings = idleTimeoutSettings
     for virtualNode in await self.actorSystem.receptionist.lookup(VirtualNode.key) {
       await self.add(node: virtualNode)

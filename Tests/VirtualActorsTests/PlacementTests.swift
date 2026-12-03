@@ -53,4 +53,75 @@ struct PlacementTests {
     #expect(counts[second.cluster.node, default: 0] >= 10, "\(counts)")
     _ = nodes
   }
+
+  distributed actor OnApple: VirtualActor {
+    typealias ActorSystem = ClusterSystem
+    static var placement: Placement { .require(["apple"]) }
+
+    static func spawn(on actorSystem: ClusterSystem, dependency: any Sendable & Codable) async throws -> OnApple {
+      OnApple(actorSystem: actorSystem)
+    }
+
+    distributed func node() -> Cluster.Node { self.actorSystem.cluster.node }
+  }
+
+  distributed actor OnGPU: VirtualActor {
+    typealias ActorSystem = ClusterSystem
+    static var placement: Placement { .require(["gpu"]) }
+
+    static func spawn(on actorSystem: ClusterSystem, dependency: any Sendable & Codable) async throws -> OnGPU {
+      OnGPU(actorSystem: actorSystem)
+    }
+
+    distributed func ping() {}
+  }
+
+  /// An actor that requires a tag runs only on the node that has it; one that needs nothing still
+  /// runs on both; one that requires a tag no node has isn't made.
+  @Test
+  func actorsRequiringATag_runOnlyOnNodesWithIt() async throws {
+    let mac = await Self.system("placement-mac", port: 2770)
+    let linux = await Self.system("placement-linux", port: 2771)
+    defer {
+      _ = try? mac.shutdown()
+      _ = try? linux.shutdown()
+    }
+    let nodes = (await VirtualNode(actorSystem: mac, tags: ["apple"]), await VirtualNode(actorSystem: linux))
+    mac.cluster.join(endpoint: mac.cluster.endpoint)
+    linux.cluster.join(endpoint: mac.cluster.endpoint)
+    try await mac.cluster.waitFor(linux.cluster.node, .up, within: .seconds(10))
+    try await Task.sleep(for: .seconds(2))
+
+    var onApple: Set<Cluster.Node> = []
+    var anywhere: [Cluster.Node: Int] = [:]
+    for index in 0..<40 {
+      // Asked from the Linux node: where the caller is doesn't matter.
+      let apple: OnApple = try await linux.virtualActors.getActor(
+        identifiedBy: VirtualActorID(rawValue: "on-apple-\(index)"),
+        dependency: Never?.none
+      )
+      onApple.insert(try await apple.node())
+      let placed: Placed = try await linux.virtualActors.getActor(
+        identifiedBy: VirtualActorID(rawValue: "anywhere-\(index)"),
+        dependency: Never?.none
+      )
+      anywhere[try await placed.node(), default: 0] += 1
+    }
+    #expect(onApple == [mac.cluster.node])
+    #expect(anywhere[mac.cluster.node, default: 0] >= 5, "\(anywhere)")
+    #expect(anywhere[linux.cluster.node, default: 0] >= 5, "\(anywhere)")
+
+    // A reference is made without the actor; the first call activates it, and there's nowhere to.
+    let gpu: OnGPU = try await mac.virtualActors.getActor(
+      identifiedBy: VirtualActorID(rawValue: "on-gpu"),
+      dependency: Never?.none
+    )
+    do {
+      try await gpu.ping()
+      Issue.record("An actor requiring a tag no node has was activated.")
+    } catch {
+      #expect(String(describing: error).contains("noEligibleNode"), "\(error)")
+    }
+    _ = nodes
+  }
 }

@@ -44,6 +44,11 @@ public protocol VirtualActor: DistributedActor, Codable where ActorSystem == Clu
   /// invite flipping it at runtime — which is exactly the dynamic,
   /// domain-state decision this method exists for.
   func shouldDeactivate() async -> Bool
+
+  /// Which nodes an actor of this type may run on: the type's, so every lookup of one actor
+  /// asks the same, whoever makes it. A node says what it has with its tags
+  /// (``VirtualNode/init(actorSystem:tags:)``).
+  static var placement: Placement { get }
 }
 
 public enum VirtualActorError: Error, Codable, Sendable {
@@ -57,6 +62,9 @@ extension VirtualActor {
   /// previous behavior — a pure clock-based sweep — and don't need to
   /// implement ``shouldDeactivate()`` themselves.
   public func shouldDeactivate() async -> Bool { true }
+
+  /// Any node.
+  public static var placement: Placement { .anywhere }
 
   /// Self-initiated, unconditional eviction from the virtual node registry:
   /// the node forgets this instance *without* asking ``shouldDeactivate()``.
