@@ -8,8 +8,7 @@ Model every entity in your system as an actor addressed by ID. You never spawn, 
 // "order-42" may not exist anywhere yet—resolving it activates it,
 // on some node in the cluster, and returns a reference to it:
 let order: OrderActor = try await system.virtualActors.getActor(
-  identifiedBy: VirtualActorID(rawValue: "order-42"),
-  dependency: OrderActor.Dependency(repository: db)
+  identifiedBy: VirtualActorID(rawValue: "order-42")
 )
 try await order.add(item: .book, count: 1)
 ```
@@ -33,40 +32,61 @@ let system = await ClusterSystem("my-node") {
 }
 ```
 
-Declare your actor. The `@VirtualActor` macro generates the conformance, the spawn boilerplate, and a `None` dependency type for actors that don't need one:
+Declare your actor. The `@VirtualActor` macro generates the conformance and the code that makes it. An initializer that takes `id` is given the ID the actor is asked for by, so it knows which actor it is from its first line:
 
 ```swift
 @VirtualActor
 distributed actor OrderActor {
   typealias ActorSystem = ClusterSystem
 
-  struct Dependency: Codable, Sendable {
-    let repository: Repository
-  }
+  private let orderID: VirtualActorID
 
-  private let repository: Repository
-
-  init(actorSystem: ClusterSystem, dependency: Dependency) {
+  init(actorSystem: ClusterSystem, id: VirtualActorID) {
     self.actorSystem = actorSystem
-    self.repository = dependency.repository
+    self.orderID = id
   }
 
   distributed func add(item: Item, count: Int) { /* ... */ }
 }
 ```
 
-Resolve and call—from any node:
+Resolve and call—from any node. The ID is all a caller passes:
 
 ```swift
 let order: OrderActor = try await system.virtualActors.getActor(
-  identifiedBy: VirtualActorID(rawValue: "order-42"),
-  dependency: OrderActor.Dependency(repository: db)
+  identifiedBy: VirtualActorID(rawValue: "order-42")
 )
 ```
 
-The dependency is any `Codable & Sendable` value; it crosses the wire if the actor is activated on a remote node. A wrong dependency type fails the spawn with `VirtualActorError.spawnDependencyTypeMismatch`.
+### What an actor needs besides its ID
 
-Need custom spawn logic? Declare your own `spawn(on:dependency:)` and the macro steps aside.
+An actor is asked for by its ID alone, by anyone and at any time, and whichever call finds it not running is the one that has it made. So nothing an actor needs can be a caller's to give: the caller whose turn it is may not have it. What an actor needs comes from one of three places.
+
+- **Its ID**, for who it is. Don't pass an actor its identity a second way: read it from the `id` it's given.
+- **Its node**, for what's the same for every actor of its kind there: a database, a client, a configuration. Tell the node how to make the actor, once, as its plugin is made:
+
+  ```swift
+  let virtualActors = ClusterVirtualActorsPlugin { actors in
+    actors.register(OrderActor.self) { actorSystem, id in
+      OrderActor(actorSystem: actorSystem, id: id, repository: repository)
+    }
+  }
+  ```
+
+  ```swift
+  init(actorSystem: ClusterSystem, id: VirtualActorID, repository: Repository) {
+    self.actorSystem = actorSystem
+    self.orderID = id
+    self.repository = repository
+  }
+  ```
+
+  Every node that can host the actor is told the same way. A node that wasn't told refuses the first time it's asked for one, with `VirtualActorError.notRegistered`, naming the type.
+- **What it keeps**, for what differs from one actor to the next. Send it to the actor in a call, and have the actor store it, in its own state or wherever it keeps things. It reads it back whenever it's made again.
+
+An actor whose initializer takes only its system, or its system and its ID, isn't registered: the macro makes it.
+
+Need custom spawn logic? Declare your own `spawn(on:id:)` and the macro steps aside.
 
 ## Deactivation
 

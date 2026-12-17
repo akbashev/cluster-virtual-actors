@@ -145,21 +145,16 @@ struct IdleTimeoutTests {
     distributed func didRefusePillWhileBusy() -> Bool { self.pillRefusedWhileBusy }
   }
 
-  /// Proves the macro's dependency path: the generated `spawn` casts the
-  /// existential dependency and forwards it to `init(actorSystem:dependency:)`.
+  /// An actor that needs more than its id: a greeting, which its node gives it as it's made.
   @VirtualActor
   distributed actor TestConfiguredActor {
     typealias ActorSystem = ClusterSystem
 
-    struct Dependency: Codable, Sendable {
-      let greeting: String
-    }
-
     private let greeting: String
 
-    init(actorSystem: ClusterSystem, dependency: Dependency) {
+    init(actorSystem: ClusterSystem, id: VirtualActorID, greeting: String) {
       self.actorSystem = actorSystem
-      self.greeting = dependency.greeting
+      self.greeting = greeting + ", " + id.rawValue
     }
 
     distributed func greet() -> String { self.greeting }
@@ -189,9 +184,7 @@ struct IdleTimeoutTests {
 
     let id = VirtualActorID(rawValue: "idle-timeout-remove")
     let _: TestActor = try await system.virtualActors.getActor(
-      identifiedBy: id,
-      dependency: TestActor.None()
-    )
+      identifiedBy: id)
 
     try await Task.sleep(for: .milliseconds(900))
 
@@ -227,9 +220,7 @@ struct IdleTimeoutTests {
     do {
       let actor: TestActor = try await getActorEventually(
         on: system,
-        identifiedBy: id,
-        dependency: TestActor.None()
-      )
+        identifiedBy: id)
       weakActor = actor
     }
     // The only strong reference is gone; once the sweep downgrades the
@@ -267,9 +258,7 @@ struct IdleTimeoutTests {
     let id = VirtualActorID(rawValue: "idle-timeout-revive")
     let actor: TestActor = try await getActorEventually(
       on: system,
-      identifiedBy: id,
-      dependency: TestActor.None()
-    )
+      identifiedBy: id)
 
     // The sweep fires while `actor` is still held: the entry is downgraded,
     // but the instance survives.
@@ -277,9 +266,7 @@ struct IdleTimeoutTests {
 
     // Re-resolving must revive the same instance — never spawn a duplicate.
     let revived: TestActor = try await system.virtualActors.getActor(
-      identifiedBy: id,
-      dependency: TestActor.None()
-    )
+      identifiedBy: id)
     #expect(revived.id == actor.id)
     let found: TestActor = try await node.findActor(identifiedBy: id)
     #expect(found.id == actor.id)
@@ -310,9 +297,7 @@ struct IdleTimeoutTests {
     let id = VirtualActorID(rawValue: "idle-timeout-rewarm")
     var holder: TestActor? = try await getActorEventually(
       on: system,
-      identifiedBy: id,
-      dependency: TestActor.None()
-    )
+      identifiedBy: id)
     weak var weakActor: TestActor?
     weakActor = holder
     let originalID = holder!.id
@@ -327,9 +312,7 @@ struct IdleTimeoutTests {
     do {
       let revived: TestActor = try await getActorEventually(
         on: system,
-        identifiedBy: id,
-        dependency: TestActor.None()
-      )
+        identifiedBy: id)
       #expect(revived.id == originalID)
     }
 
@@ -377,9 +360,7 @@ struct IdleTimeoutTests {
     let id = VirtualActorID(rawValue: "deactivate-asks")
     let actor: TestPickyActor = try await getActorEventually(
       on: system,
-      identifiedBy: id,
-      dependency: TestPickyActor.None()
-    )
+      identifiedBy: id)
     try await actor.setBusy(true)
 
     // Busy: the question is refused, nothing is removed.
@@ -416,9 +397,7 @@ struct IdleTimeoutTests {
     let id = VirtualActorID(rawValue: "deactivate-unknown")
     let actor: TestActor = try await getActorEventually(
       on: system,
-      identifiedBy: id,
-      dependency: TestActor.None()
-    )
+      identifiedBy: id)
 
     let first = try await system.virtualActors.deactivate(actor)
     #expect(first == true)
@@ -453,9 +432,7 @@ struct IdleTimeoutTests {
 
     let id = VirtualActorID(rawValue: "idle-timeout-resign")
     let actor: TestActor = try await system.virtualActors.getActor(
-      identifiedBy: id,
-      dependency: TestActor.None()
-    )
+      identifiedBy: id)
 
     try await Task.sleep(for: .seconds(1))
 
@@ -487,9 +464,7 @@ struct IdleTimeoutTests {
 
     let id = VirtualActorID(rawValue: "actor-a")
     let actor: TestActor = try await routerSystem.virtualActors.getActor(
-      identifiedBy: id,
-      dependency: TestActor.None()
-    )
+      identifiedBy: id)
     try await actor.resign()
     await #expect(throws: VirtualNodeError.actorIsMissing) {
       let _: TestActor = try await node.findActor(identifiedBy: id)
@@ -512,9 +487,7 @@ struct IdleTimeoutTests {
     let node = await VirtualNode(actorSystem: system)
 
     let actor: TestActor = try await router.getActor(
-      identifiedBy: VirtualActorID(rawValue: "router-refresh-actor"),
-      dependency: TestActor.None()
-    )
+      identifiedBy: VirtualActorID(rawValue: "router-refresh-actor"))
 
     // Simulate the router losing its cached node while the receptionist still
     // knows about it. The next resolution must use the lookup refresh path.
@@ -522,9 +495,7 @@ struct IdleTimeoutTests {
       await router.terminated(actor: node.id)
     }
     let refreshed: TestActor = try await router.getActor(
-      identifiedBy: VirtualActorID(rawValue: "router-refresh-actor"),
-      dependency: TestActor.None()
-    )
+      identifiedBy: VirtualActorID(rawValue: "router-refresh-actor"))
 
     #expect(try await actor.ping())
     #expect(try await refreshed.ping())
@@ -557,9 +528,7 @@ struct IdleTimeoutTests {
     let id = VirtualActorID(rawValue: "remote-respawn")
     let first: TestActor = try await getActorEventually(
       on: clientSystem,
-      identifiedBy: id,
-      dependency: TestActor.None()
-    )
+      identifiedBy: id)
     #expect(try await first.ping())
 
     // The sweep fires on the owner: nothing local holds the actor there,
@@ -574,9 +543,7 @@ struct IdleTimeoutTests {
     // holds; continuous liveness was never promised to remote-only users.
     let respawned: TestActor = try await getActorEventually(
       on: clientSystem,
-      identifiedBy: id,
-      dependency: TestActor.None()
-    )
+      identifiedBy: id)
     #expect(respawned.id != first.id)
     #expect(try await respawned.ping())
     _ = ownerSystem
@@ -608,16 +575,12 @@ struct IdleTimeoutTests {
     let id = VirtualActorID(rawValue: "remote-revive")
     let localHold: TestActor = try await getActorEventually(
       on: ownerSystem,
-      identifiedBy: id,
-      dependency: TestActor.None()
-    )
+      identifiedBy: id)
 
     // A client resolves the same id remotely.
     let remote: TestActor = try await getActorEventually(
       on: clientSystem,
-      identifiedBy: id,
-      dependency: TestActor.None()
-    )
+      identifiedBy: id)
     #expect(remote.id == localHold.id)
 
     // The sweep fires: the registry downgrades its hold, but the owner's
@@ -629,9 +592,7 @@ struct IdleTimeoutTests {
     // and the original remote ref still works.
     let again: TestActor = try await getActorEventually(
       on: clientSystem,
-      identifiedBy: id,
-      dependency: TestActor.None()
-    )
+      identifiedBy: id)
     #expect(again.id == remote.id)
     #expect(try await remote.ping())
 
@@ -676,9 +637,7 @@ struct IdleTimeoutTests {
     do {
       let actor: TestSequenceActor = try await getActorEventually(
         on: system,
-        identifiedBy: id,
-        dependency: TestSequenceActor.None()
-      )
+        identifiedBy: id)
       weakActor = actor
       originalID = actor.id
       try await watcher.watch(actor)
@@ -760,9 +719,7 @@ struct IdleTimeoutTests {
     do {
       let actor: TestPickyActor = try await getActorEventually(
         on: system,
-        identifiedBy: id,
-        dependency: TestPickyActor.None()
-      )
+        identifiedBy: id)
       weakActor = actor
       try await actor.setBusy(true)
     }
@@ -818,9 +775,7 @@ struct IdleTimeoutTests {
     do {
       let actor: TestPickyActor = try await getActorEventually(
         on: system,
-        identifiedBy: id,
-        dependency: TestPickyActor.None()
-      )
+        identifiedBy: id)
       weakActor = actor
 
       // A 1200ms turn — more than twice the 500ms idle timeout.
@@ -850,16 +805,21 @@ struct IdleTimeoutTests {
     _ = node
   }
 
-  /// The macro-generated `spawn` casts the existential dependency and
-  /// forwards it to the actor's initializer.
+  /// An actor that needs more than its id is made as its node was told when its plugin was made:
+  /// asked for by its id alone, it has what its node gave it, and knows which actor it is.
   @Test
-  func testSpawnMacroForwardsDependency() async throws {
-    let (system, node) = await ClusterSystem.startVirtualNode(named: "spawn-macro-dependency") {
+  func testAnActorThatNeedsMoreIsMadeAsItsNodeWasTold() async throws {
+    let (system, node) = await ClusterSystem.startVirtualNode(named: "spawn-registered") {
       $0.bindPort = 2567
       // For singleton plugin to work we need to choose a leader by having 1 member
       $0.autoLeaderElection = .lowestReachable(minNumberOfMembers: 1)
       $0.plugins.install(plugin: ClusterSingletonPlugin())
-      $0.plugins.install(plugin: ClusterVirtualActorsPlugin(replicationFactor: 10))
+      $0.plugins.install(
+        plugin: ClusterVirtualActorsPlugin(replicationFactor: 10) { actors in
+          actors.register(TestConfiguredActor.self) { actorSystem, id in
+            TestConfiguredActor(actorSystem: actorSystem, id: id, greeting: "hello")
+          }
+        })
     }
 
     system.cluster.join(endpoint: system.cluster.endpoint)
@@ -867,19 +827,18 @@ struct IdleTimeoutTests {
 
     let actor: TestConfiguredActor = try await getActorEventually(
       on: system,
-      identifiedBy: VirtualActorID(rawValue: "spawn-macro-dependency"),
-      dependency: TestConfiguredActor.Dependency(greeting: "hello")
+      identifiedBy: VirtualActorID(rawValue: "ann")
     )
-    #expect(try await actor.greet() == "hello")
+    #expect(try await actor.greet() == "hello, ann")
 
     _ = node
   }
 
-  /// A dependency of the wrong type fails the macro-generated cast —
-  /// `VirtualActorError.spawnDependencyTypeMismatch` comes back to the caller.
+  /// A node that wasn't told how to make an actor that needs more than its id can't make it, and
+  /// says which type: `VirtualActorError.notRegistered` comes back to the caller.
   @Test
-  func testSpawnMacroRejectsMismatchedDependency() async throws {
-    let (system, node) = await ClusterSystem.startVirtualNode(named: "spawn-macro-mismatch") {
+  func testAnActorThatNeedsMoreIsRefusedWhereItsNodeWasntTold() async throws {
+    let (system, node) = await ClusterSystem.startVirtualNode(named: "spawn-unregistered") {
       $0.bindPort = 2568
       // For singleton plugin to work we need to choose a leader by having 1 member
       $0.autoLeaderElection = .lowestReachable(minNumberOfMembers: 1)
@@ -890,12 +849,50 @@ struct IdleTimeoutTests {
     system.cluster.join(endpoint: system.cluster.endpoint)
     try await system.cluster.joined(within: .seconds(3))
 
-    await #expect(throws: VirtualActorError.spawnDependencyTypeMismatch) {
+    do {
       let _: TestConfiguredActor = try await getActorEventually(
         on: system,
-        identifiedBy: VirtualActorID(rawValue: "spawn-macro-mismatch"),
-        dependency: TestActor.None()
-      )
+        identifiedBy: VirtualActorID(rawValue: "bob"))
+      Issue.record("it was made with nothing told about how")
+    } catch VirtualActorError.notRegistered(let type) {
+      #expect(type.hasSuffix("TestConfiguredActor"))
+    }
+
+    _ = node
+  }
+
+  /// An actor whose initializer takes its id is told the id it's asked for by.
+  @VirtualActor
+  distributed actor TestNamedActor {
+    typealias ActorSystem = ClusterSystem
+
+    private let madeAs: VirtualActorID
+
+    init(actorSystem: ClusterSystem, id: VirtualActorID) {
+      self.actorSystem = actorSystem
+      self.madeAs = id
+    }
+
+    distributed func name() -> VirtualActorID { self.madeAs }
+  }
+
+  @Test
+  func testAnActorIsToldItsIDAsItsMade() async throws {
+    let (system, node) = await ClusterSystem.startVirtualNode(named: "spawn-named") {
+      $0.bindPort = 2599
+      // For singleton plugin to work we need to choose a leader by having 1 member
+      $0.autoLeaderElection = .lowestReachable(minNumberOfMembers: 1)
+      $0.plugins.install(plugin: ClusterSingletonPlugin())
+      $0.plugins.install(plugin: ClusterVirtualActorsPlugin(replicationFactor: 10))
+    }
+
+    system.cluster.join(endpoint: system.cluster.endpoint)
+    try await system.cluster.joined(within: .seconds(3))
+
+    for name in ["ann", "bob"] {
+      let id = VirtualActorID(rawValue: name)
+      let actor: TestNamedActor = try await getActorEventually(on: system, identifiedBy: id)
+      #expect(try await actor.name() == id)
     }
 
     _ = node
@@ -906,20 +903,19 @@ struct IdleTimeoutTests {
   /// subscription is fully wired), so the first resolutions can race it and
   /// fail with `noNodesAvailable`. Retry that one error until the router is
   /// ready; anything else is a real failure and is rethrown at once.
-  private func getActorEventually<A: VirtualActor, D: Sendable & Codable>(
+  private func getActorEventually<A: VirtualActor>(
     on system: ClusterSystem,
     as type: A.Type = A.self,
-    identifiedBy id: VirtualActorID,
-    dependency: D
+    identifiedBy id: VirtualActorID
   ) async throws -> A {
     for _ in 0..<100 {
       do {
-        return try await system.virtualActors.getActor(identifiedBy: id, dependency: dependency)
+        return try await system.virtualActors.getActor(identifiedBy: id)
       } catch VirtualNodeRouter.Error.noNodesAvailable {
         try await Task.sleep(for: .milliseconds(50))
       }
     }
     // One last attempt — either succeeds or throws the real error.
-    return try await system.virtualActors.getActor(identifiedBy: id, dependency: dependency)
+    return try await system.virtualActors.getActor(identifiedBy: id)
   }
 }

@@ -20,11 +20,8 @@ distributed public actor VirtualNode: Routable {
     self.storage.actorPlacements()
   }
 
-  distributed func spawnActor<A: VirtualActor, D: Sendable & Codable>(
-    identifiedBy id: VirtualActorID,
-    dependency: D
-  ) async throws -> A {
-    let actor = try await A.spawn(on: self.actorSystem, dependency: dependency)
+  distributed func spawnActor<A: VirtualActor>(identifiedBy id: VirtualActorID) async throws -> A {
+    let actor = try await A.spawn(on: self.actorSystem, id: id)
     self.storage.insertActor(actor, identifiedBy: id)
     return actor
   }

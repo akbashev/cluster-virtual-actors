@@ -1,27 +1,28 @@
 import Distributed
 import DistributedCluster
 
-/// Adds the ``VirtualActor`` conformance and generates the
-/// ``VirtualActor/spawn(on:dependency:)`` boilerplate (unless the actor
-/// declares its own `spawn`):
+/// Adds the ``VirtualActor`` conformance and generates the ``VirtualActor/spawn(on:id:)``
+/// boilerplate (unless the actor declares its own `spawn`), which makes the actor the id it's
+/// asked for by:
 ///
-/// - With a nested `Dependency` type and `init(actorSystem:dependency:)`,
-///   the generated `spawn` casts the existential dependency — the protocol
-///   can't use an associated type, see the comment on ``VirtualActor`` — and
-///   forwards it to the initializer.
-/// - Without one, the generated `spawn` ignores the dependency and calls
-///   `init(actorSystem:)` (explicit or synthesized), and the macro also adds
-///   a `None` type to pass at the call site (unless the actor declares one).
+/// - With `init(actorSystem:id:)`, the actor is given its id: who it is, from its first line.
+/// - With `init(actorSystem:)`, explicit or synthesized, it's made from its system alone.
+/// - With initializers that all take more, it's made as its node was told when its plugin was
+///   made (``VirtualActorMakers``): what an actor needs besides its id is its node's to give, not
+///   a caller's.
 ///
 /// `async`/`throws` initializers are matched by the generated call.
-@attached(member, names: named(spawn), named(None))
+@attached(member, names: named(spawn))
 @attached(extension, conformances: VirtualActor)
 public macro VirtualActor() = #externalMacro(module: "VirtualActorsMacros", type: "VirtualActorMacro")
 
 public protocol VirtualActor: DistributedActor, Codable where ActorSystem == ClusterSystem {
   /// Unfortunately due to (associated type error)[https://github.com/swiftlang/swift/issues/74769] we can't just make it associated type
   ///  associatedtype Dependency: VirtualActorDependency
-  static func spawn(on actorSystem: ClusterSystem, dependency: any Sendable & Codable) async throws -> Self
+  /// The actor `id`, made as it's first asked for, or asked for again once it's no longer in
+  /// memory: `id` is who it is. What else it needs is its node's to give, as the node was told
+  /// when its plugin was made (``VirtualActorMakers``).
+  static func spawn(on actorSystem: ClusterSystem, id: VirtualActorID) async throws -> Self
 
   /// Asked by the node's idle sweep before it drops the registry's strong
   /// hold on the actor. The question runs *isolated on the actor*, serialized
@@ -47,7 +48,9 @@ public protocol VirtualActor: DistributedActor, Codable where ActorSystem == Clu
 }
 
 public enum VirtualActorError: Error, Codable, Sendable {
-  case spawnDependencyTypeMismatch
+  /// An actor of this type needs more than its id to be made, and this node wasn't told how to
+  /// make one.
+  case notRegistered(type: String)
 }
 
 extension VirtualActor {

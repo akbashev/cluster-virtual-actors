@@ -89,12 +89,8 @@ distributed actor VirtualNodeRouter: LifecycleWatch, ClusterSingleton {
   }
 
   /// - Parameters:
-  /// - id—external (not system) id of an actor.
-  /// - dependency—only needed when spawning an actor.
-  distributed func getActor<A: VirtualActor, D: Sendable & Codable>(
-    identifiedBy id: VirtualActorID,
-    dependency: D
-  ) async throws -> A {
+  /// - id—external (not system) id of an actor: all it's asked for by.
+  distributed func getActor<A: VirtualActor>(identifiedBy id: VirtualActorID) async throws -> A {
     if let (actorID, registration) = self.registrations.first(where: { $0.value.virtualID == id }) {
       guard let hostingNode = await self.node(withID: registration.hostID) else {
         throw Error.actorHostUnavailable
@@ -115,8 +111,7 @@ distributed actor VirtualNodeRouter: LifecycleWatch, ClusterSingleton {
     let task = self.getTaskForActor(
       actorType: A.self,
       identifiedBy: id,
-      on: node,
-      dependency: dependency
+      on: node
     )
 
     let actor = try await task.value
@@ -128,11 +123,10 @@ distributed actor VirtualNodeRouter: LifecycleWatch, ClusterSingleton {
     return typed
   }
 
-  private func getTaskForActor<A: VirtualActor, D: Sendable & Codable>(
+  private func getTaskForActor<A: VirtualActor>(
     actorType: A.Type,
     identifiedBy id: VirtualActorID,
-    on node: VirtualNode,
-    dependency: D
+    on node: VirtualNode
   ) -> Task<any VirtualActor, Swift.Error> {
     if let task = self.inFlightSpawning[id] { return task }
     let task = Task<any VirtualActor, Swift.Error> {
@@ -149,10 +143,7 @@ distributed actor VirtualNodeRouter: LifecycleWatch, ClusterSingleton {
         case VirtualNodeError.actorIsMissing:
           /// Register actor on this node (for future lookups)
           self.actorSystem.log.debug("Registered actor \(id) on \(node.id)")
-          let actor: A = try await node.spawnActor(
-            identifiedBy: id,
-            dependency: dependency
-          )
+          let actor: A = try await node.spawnActor(identifiedBy: id)
           return actor
         default:
           throw error

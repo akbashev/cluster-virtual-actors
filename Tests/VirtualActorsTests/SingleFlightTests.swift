@@ -19,7 +19,7 @@ struct SingleFlightTests {
 
     static func spawn(
       on actorSystem: ClusterSystem,
-      dependency: any Sendable & Codable
+      id: VirtualActorID
     ) async throws -> SingleFlightActor {
       try await SingleFlightActor(
         actorSystem: actorSystem
@@ -38,7 +38,7 @@ struct SingleFlightTests {
 
     static func spawn(
       on actorSystem: ClusterSystem,
-      dependency: any Sendable & Codable
+      id: VirtualActorID
     ) async throws -> RecoveryActor {
       try await RecoveryActor(actorSystem: actorSystem)
     }
@@ -70,9 +70,7 @@ struct SingleFlightTests {
       for _ in 0..<20 {
         group.addTask {
           let actor: SingleFlightActor = try await system.virtualActors.getActor(
-            identifiedBy: id,
-            dependency: SingleFlightActor.None()
-          )
+            identifiedBy: id)
           return actor.id
         }
       }
@@ -101,9 +99,7 @@ struct SingleFlightTests {
     )
     let id = VirtualActorID(rawValue: "placement-report-actor")
     let actor: SingleFlightActor = try await router.getActor(
-      identifiedBy: id,
-      dependency: SingleFlightActor.None()
-    )
+      identifiedBy: id)
 
     let placements = try await node.actorPlacements()
     #expect(placements.contains { $0.virtualActorID == id && $0.actorID == actor.id })
@@ -160,9 +156,7 @@ struct SingleFlightTests {
     for index in 0..<40 {
       let candidateID = VirtualActorID(rawValue: "failover-\(index)")
       let candidate: RecoveryActor = try await survivor.virtualActors.getActor(
-        identifiedBy: candidateID,
-        dependency: RecoveryActor.None()
-      )
+        identifiedBy: candidateID)
       let survivorHasActor = (try await survivorNode.actorPlacements()).contains { $0.actorID == candidate.id }
       let secondSurvivorHasActor = (try await secondSurvivorNode.actorPlacements()).contains { $0.actorID == candidate.id }
       if survivorHasActor || secondSurvivorHasActor {
@@ -192,9 +186,7 @@ struct SingleFlightTests {
     for _ in 0..<100 {
       do {
         recovered = try await survivor.virtualActors.getActor(
-          identifiedBy: actorID,
-          dependency: RecoveryActor.None()
-        )
+          identifiedBy: actorID)
         break
       } catch VirtualNodeRouter.Error.noNodesAvailable {
         try await Task.sleep(for: .milliseconds(100))

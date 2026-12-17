@@ -3,20 +3,23 @@ import SwiftSyntax
 import SwiftSyntaxBuilder
 import SwiftSyntaxMacros
 
-/// Generates the `VirtualActor` conformance and, unless the actor declares
-/// its own, the `spawn(on:dependency:)` boilerplate. Two shapes:
+/// Generates the `VirtualActor` conformance and, unless the actor declares its own, the
+/// `spawn(on:id:)` boilerplate, which makes the actor the id it's asked for by:
 ///
-/// - The actor has a nested `Dependency` type and an
-///   `init(actorSystem:dependency:)` — the generated `spawn` casts the
-///   existential dependency (the protocol can't use an associated type, see
-///   https://github.com/swiftlang/swift/issues/74769) and forwards it.
-/// - Otherwise — the generated `spawn` ignores the dependency and calls
-///   `init(actorSystem:)` (explicit or synthesized), and the macro also adds
-///   a `None` type to pass at the call site, unless the actor declares one.
+/// - with `init(actorSystem:id:)`, it's given its id;
+/// - with `init(actorSystem:)`, explicit or synthesized, it's made from its system alone;
+/// - with initializers that all take more, it's made as its node was told when its plugin was
+///   made (`VirtualActorMakers`).
 ///
-/// `async`/`throws` on the matched initializer are mirrored in the generated
-/// call.
+/// `async`/`throws` on the matched initializer are mirrored in the generated call.
 public struct VirtualActorMacro: MemberMacro, ExtensionMacro {
+  /// How an actor is made, as its initializers say.
+  private enum Making {
+    case fromSystem
+    case fromSystemAndID
+    case asItsNodeWasTold
+  }
+
   public static func expansion(
     of node: AttributeSyntax,
     providingMembersOf declaration: some DeclGroupSyntax,
@@ -32,25 +35,17 @@ public struct VirtualActorMacro: MemberMacro, ExtensionMacro {
       return function.name.text == "spawn"
     }
 
-    let hasDependency = members.contains { decl in
-      if let typeAlias = decl.as(TypeAliasDeclSyntax.self) { return typeAlias.name.text == "Dependency" }
-      if let structDecl = decl.as(StructDeclSyntax.self) { return structDecl.name.text == "Dependency" }
-      if let classDecl = decl.as(ClassDeclSyntax.self) { return classDecl.name.text == "Dependency" }
-      if let enumDecl = decl.as(EnumDeclSyntax.self) { return enumDecl.name.text == "Dependency" }
-      return false
-    }
-
-    // Match the effects of the conventional initializer so `async`/`throws`
-    // initializers are called correctly. An actor without an explicit
-    // initializer gets the synthesized `init(actorSystem:)` — sync and
-    // non-throwing, which is what the empty keywords produce.
-    let expectedLabels = hasDependency ? ["actorSystem", "dependency"] : ["actorSystem"]
+    // How it's made: by the initializer that takes its system and its id, or its system alone,
+    // matching its `async`/`throws`. An actor with no initializer of its own gets the synthesized
+    // `init(actorSystem:)`. One whose initializers all take more is made as its node was told.
+    let initializers = members.compactMap { $0.as(InitializerDeclSyntax.self) }
+    var making: Making = initializers.isEmpty ? .fromSystem : .asItsNodeWasTold
     var tryKeyword = ""
     var awaitKeyword = ""
-    for decl in members {
-      guard let initializer = decl.as(InitializerDeclSyntax.self) else { continue }
+    for initializer in initializers {
       let labels = initializer.signature.parameterClause.parameters.map { $0.firstName.text }
-      guard labels == expectedLabels else { continue }
+      guard labels == ["actorSystem"] || labels == ["actorSystem", "id"] else { continue }
+      making = labels == ["actorSystem"] ? .fromSystem : .fromSystemAndID
       if initializer.signature.effectSpecifiers?.asyncSpecifier != nil { awaitKeyword = "await " }
       if initializer.signature.effectSpecifiers?.throwsClause != nil { tryKeyword = "try " }
       break
@@ -58,41 +53,22 @@ public struct VirtualActorMacro: MemberMacro, ExtensionMacro {
 
     var generated: [DeclSyntax] = []
     if !hasSpawn {
-      let body: String
-      if hasDependency {
-        body = """
-          public static func spawn(
-            on actorSystem: ClusterSystem,
-            dependency: any Sendable & Codable
-          ) async throws -> Self {
-            guard let dependency = dependency as? Dependency else {
-              throw VirtualActorError.spawnDependencyTypeMismatch
+      let made: String =
+        switch making {
+        case .fromSystem: "\(tryKeyword)\(awaitKeyword)Self(actorSystem: actorSystem)"
+        case .fromSystemAndID: "\(tryKeyword)\(awaitKeyword)Self(actorSystem: actorSystem, id: id)"
+        case .asItsNodeWasTold: "try await actorSystem.virtualActors.make(Self.self, identifiedBy: id, on: actorSystem)"
+        }
+      generated.append(
+        DeclSyntax(
+          stringLiteral: """
+            public static func spawn(
+              on actorSystem: ClusterSystem,
+              id: VirtualActorID
+            ) async throws -> Self {
+              return \(made)
             }
-            return \(tryKeyword)\(awaitKeyword)Self(actorSystem: actorSystem, dependency: dependency)
-          }
-          """
-      } else {
-        body = """
-          public static func spawn(
-            on actorSystem: ClusterSystem,
-            dependency: any Sendable & Codable
-          ) async throws -> Self {
-            return \(tryKeyword)\(awaitKeyword)Self(actorSystem: actorSystem)
-          }
-          """
-      }
-      generated.append(DeclSyntax(stringLiteral: body))
-    }
-
-    // No-dependency actors get a `None` to pass at the call site — unless
-    // they already declared one themselves.
-    let hasNone = members.contains { decl in
-      if let typeAlias = decl.as(TypeAliasDeclSyntax.self) { return typeAlias.name.text == "None" }
-      if let structDecl = decl.as(StructDeclSyntax.self) { return structDecl.name.text == "None" }
-      return false
-    }
-    if !hasDependency && !hasNone {
-      generated.append("public struct None: Codable, Sendable {}")
+            """))
     }
 
     return generated

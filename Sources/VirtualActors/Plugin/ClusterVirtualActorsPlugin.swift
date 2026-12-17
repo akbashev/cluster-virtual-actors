@@ -10,16 +10,26 @@ public actor ClusterVirtualActorsPlugin {
   private var router: VirtualNodeRouter!
   private let replicationFactor: UInt64
   private let idleTimeoutSettings: VirtualNode.IdleTimeoutSettings
+  /// How this node makes the actor types that need more than their id: told once, as it's made.
+  private let makers: VirtualActorMakers
 
-  /// Get an actor and if it's not available—create it
-  public func getActor<A: VirtualActor, D: Codable & Sendable>(
-    identifiedBy id: VirtualActorID,
-    dependency: D
-  ) async throws -> A where A: Codable {
-    try await self.router.getActor(
-      identifiedBy: id,
-      dependency: dependency
-    )
+  /// The actor identified by `id`, made if it isn't running: its id is all that's needed to ask
+  /// for it, whoever asks and whenever.
+  public func getActor<A: VirtualActor>(identifiedBy id: VirtualActorID) async throws -> A where A: Codable {
+    try await self.router.getActor(identifiedBy: id)
+  }
+
+  /// An actor of `type` that needs more than its id, made as this node was told to make one:
+  /// refused when it wasn't told.
+  public nonisolated func make<A: VirtualActor>(
+    _ type: A.Type, identifiedBy id: VirtualActorID, on actorSystem: ClusterSystem
+  ) async throws -> A {
+    guard let make = self.makers.makers[String(reflecting: type)],
+      let actor = try await make(actorSystem, id) as? A
+    else {
+      throw VirtualActorError.notRegistered(type: String(reflecting: type))
+    }
+    return actor
   }
 
   /// Evict an actor from the registry unconditionally, without asking
@@ -45,12 +55,27 @@ public actor ClusterVirtualActorsPlugin {
     try await self.router.deactivateActor(identifiedBy: actor.id)
   }
 
+  /// A plugin to install:
+  /// ```swift
+  /// ClusterVirtualActorsPlugin { actors in
+  ///   actors.register(Room.self) { actorSystem, id in
+  ///     try await Room(actorSystem: actorSystem, id: id, database: database)
+  ///   }
+  /// }
+  /// ```
+  ///
+  /// - Parameter registering: How this node makes each actor type that needs more than its id. An
+  ///   actor whose initializer takes only its system, or its system and its id, isn't registered.
   public init(
     replicationFactor: UInt64 = 100,
-    idleTimeoutSettings: VirtualNode.IdleTimeoutSettings = .default
+    idleTimeoutSettings: VirtualNode.IdleTimeoutSettings = .default,
+    registering: (inout VirtualActorMakers) -> Void = { _ in }
   ) {
     self.replicationFactor = replicationFactor
     self.idleTimeoutSettings = idleTimeoutSettings
+    var makers = VirtualActorMakers()
+    registering(&makers)
+    self.makers = makers
   }
 
   private func cleanActor(identifiedBy id: ClusterSystem.ActorID) async throws {
