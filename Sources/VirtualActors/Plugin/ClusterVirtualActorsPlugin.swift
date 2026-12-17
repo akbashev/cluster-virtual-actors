@@ -22,6 +22,8 @@ public actor ClusterVirtualActorsPlugin {
   }
   private let replicationFactor: UInt64
   private let idleTimeoutSettings: VirtualNode.IdleTimeoutSettings
+  /// How this node makes the actor types that need more than their id: told once, as it's made.
+  private let makers: VirtualActorMakers
 
   /// This node's reference for each virtual actor, made once and reused, so references to the
   /// same actor on this node are equal.
@@ -30,18 +32,16 @@ public actor ClusterVirtualActorsPlugin {
   /// call finds the instance gone.
   private var locations: [VirtualActorID: ClusterSystem.ActorID] = [:]
 
-  /// A reference to the actor identified by `id`. Each call reaches its current instance, which is
-  /// activated with `dependency` if it isn't running, so the reference stays valid while the actor
-  /// deactivates, restarts or moves. It can be kept, and sent to other nodes.
-  public func getActor<A: VirtualActor, D: Codable & Sendable>(
-    identifiedBy id: VirtualActorID,
-    dependency: D
-  ) throws -> A where A: Codable {
+  /// A reference to the actor identified by `id`: its id is all that's needed to ask for it,
+  /// whoever asks and whenever. Each call reaches its current instance, which is made if it isn't
+  /// running, so the reference stays valid while the actor deactivates, restarts or moves. It
+  /// can be kept, and sent to other nodes.
+  public func getActor<A: VirtualActor>(identifiedBy id: VirtualActorID) throws -> A where A: Codable {
     let actorSystem = try self.running().actorSystem
     if let reference = self.references[id] {
       return try A.resolve(id: reference, using: actorSystem)
     }
-    let address = try VirtualActorAddress(id: id, actorType: A.self, dependency: dependency)
+    let address = try VirtualActorAddress(id: id, actorType: A.self)
     let metadata = ActorMetadata()
     metadata.virtualActor = address
     let actor = try actorSystem.interceptCalls(
@@ -55,11 +55,21 @@ public actor ClusterVirtualActorsPlugin {
 
   /// The current instance itself, activated if it isn't running. For the plugin's own use and
   /// tests: callers hold references, which outlive instances.
-  func instance<A: VirtualActor, D: Codable & Sendable>(
-    identifiedBy id: VirtualActorID,
-    dependency: D
-  ) async throws -> A where A: Codable {
-    try await self.running().router.getActor(identifiedBy: id, dependency: dependency)
+  func instance<A: VirtualActor>(identifiedBy id: VirtualActorID) async throws -> A where A: Codable {
+    try await self.running().router.getActor(identifiedBy: id)
+  }
+
+  /// An actor of `type` that needs more than its id, made as this node was told to make one:
+  /// refused when it wasn't told.
+  public nonisolated func make<A: VirtualActor>(
+    _ type: A.Type, identifiedBy id: VirtualActorID, on actorSystem: ClusterSystem
+  ) async throws -> A {
+    guard let make = self.makers.makers[String(reflecting: type)],
+      let actor = try await make(actorSystem, id) as? A
+    else {
+      throw VirtualActorError.notRegistered(type: String(reflecting: type))
+    }
+    return actor
   }
 
   /// Where the current instance of the actor at `address` runs, activating it if needed.
@@ -119,31 +129,44 @@ public actor ClusterVirtualActorsPlugin {
 
   /// A plugin to install in `settings`:
   /// ```swift
-  /// let plugin = ClusterVirtualActorsPlugin.configuring(&settings)
+  /// let plugin = ClusterVirtualActorsPlugin.configuring(&settings) { actors in
+  ///   actors.register(Room.self) { actorSystem, id in
+  ///     try await Room(actorSystem: actorSystem, id: id, database: database)
+  ///   }
+  /// }
   /// settings.plugins.install(plugin: plugin)
   /// ```
   ///
-  /// - Parameter settings: The settings the plugin is installed in. It declares there that references
-  ///   to virtual actors carry their address to other nodes, so they work wherever they're sent.
+  /// - Parameters:
+  ///   - settings: The settings the plugin is installed in. It declares there that references to
+  ///     virtual actors carry their address to other nodes, so they work wherever they're sent.
+  ///   - registering: How this node makes each actor type that needs more than its id. An actor
+  ///     whose initializer takes only its system, or its system and its id, isn't registered.
   public static func configuring(
     _ settings: inout ClusterSystemSettings,
     replicationFactor: UInt64 = 100,
-    idleTimeoutSettings: VirtualNode.IdleTimeoutSettings = .default
+    idleTimeoutSettings: VirtualNode.IdleTimeoutSettings = .default,
+    registering: (inout VirtualActorMakers) -> Void = { _ in }
   ) -> ClusterVirtualActorsPlugin {
     settings.propagateMetadata(\.virtualActor)
+    var makers = VirtualActorMakers()
+    registering(&makers)
     return ClusterVirtualActorsPlugin(
       replicationFactor: replicationFactor,
-      idleTimeoutSettings: idleTimeoutSettings
+      idleTimeoutSettings: idleTimeoutSettings,
+      makers: makers
     )
   }
 
   /// For the package's own tests, which don't send references between nodes.
   init(
     replicationFactor: UInt64 = 100,
-    idleTimeoutSettings: VirtualNode.IdleTimeoutSettings = .default
+    idleTimeoutSettings: VirtualNode.IdleTimeoutSettings = .default,
+    makers: VirtualActorMakers = VirtualActorMakers()
   ) {
     self.replicationFactor = replicationFactor
     self.idleTimeoutSettings = idleTimeoutSettings
+    self.makers = makers
   }
 
   private func cleanActor(identifiedBy id: ClusterSystem.ActorID) async throws {

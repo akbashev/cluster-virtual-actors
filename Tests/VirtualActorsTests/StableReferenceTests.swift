@@ -16,7 +16,7 @@ struct StableReferenceTests {
       self.actorSystem = actorSystem
     }
 
-    static func spawn(on actorSystem: ClusterSystem, dependency: any Sendable & Codable) async throws -> Counter {
+    static func spawn(on actorSystem: ClusterSystem, id: VirtualActorID) async throws -> Counter {
       Counter(actorSystem: actorSystem)
     }
 
@@ -82,7 +82,7 @@ struct StableReferenceTests {
     try await first.cluster.waitFor(second.cluster.node, .up, within: .seconds(10))
 
     let id = VirtualActorID(rawValue: "counter-1")
-    let counter: Counter = try await first.virtualActors.getActor(identifiedBy: id, dependency: Counter.None())
+    let counter: Counter = try await first.virtualActors.getActor(identifiedBy: id)
 
     // The reference is sent to `second`, which keeps it and calls it from there.
     let keeper = Keeper(actorSystem: second)
@@ -99,7 +99,7 @@ struct StableReferenceTests {
     // Deactivate the actor, holding it only weakly from here on.
     weak var deactivated: Counter?
     do {
-      let instance: Counter = try await first.virtualActors.instance(identifiedBy: id, dependency: Counter.None())
+      let instance: Counter = try await first.virtualActors.instance(identifiedBy: id)
       #expect(instance.id == firstInstance)
       #expect(try await first.virtualActors.deactivate(instance))
       deactivated = instance
@@ -119,7 +119,7 @@ struct StableReferenceTests {
     #expect(try await virtualNode.actorPlacements().map(\.actorID) == [three.handledBy])
 
     // A node hands out one reference per actor, and deactivating through it works too.
-    let again: Counter = try await first.virtualActors.getActor(identifiedBy: id, dependency: Counter.None())
+    let again: Counter = try await first.virtualActors.getActor(identifiedBy: id)
     #expect(again.id == counter.id)
     #expect(try await first.virtualActors.deactivate(again))
     #expect(try await virtualNode.actorPlacements().isEmpty)
@@ -152,9 +152,7 @@ struct StableReferenceTests {
     try await keeping.cluster.waitFor(hosting.cluster.node, .up, within: .seconds(10))
 
     let counter: Counter = try await keeping.virtualActors.getActor(
-      identifiedBy: VirtualActorID(rawValue: "counter-restarted"),
-      dependency: Counter.None()
-    )
+      identifiedBy: VirtualActorID(rawValue: "counter-restarted"))
     let before = try await counter.increment()
     #expect(before.value == 1)
     #expect(before.handledBy.node == hosting.cluster.node)
@@ -200,8 +198,8 @@ struct StableReferenceTests {
     try await first.cluster.waitFor(second.cluster.node, .up, within: .seconds(10))
 
     let id = VirtualActorID(rawValue: "counter-2")
-    let fromFirst: Counter = try await first.virtualActors.getActor(identifiedBy: id, dependency: Counter.None())
-    let fromSecond: Counter = try await second.virtualActors.getActor(identifiedBy: id, dependency: Counter.None())
+    let fromFirst: Counter = try await first.virtualActors.getActor(identifiedBy: id)
+    let fromSecond: Counter = try await second.virtualActors.getActor(identifiedBy: id)
     #expect(fromFirst.id != fromSecond.id)
     #expect(fromFirst.id.virtualActorID == id)
     #expect(fromSecond.id.virtualActorID == id)

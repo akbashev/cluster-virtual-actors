@@ -6,52 +6,44 @@ public import Foundation
 /// actor — activating it if needed — instead of one incarnation of it.
 struct VirtualActorAddress: Codable, Sendable, Hashable {
   let id: VirtualActorID
-  /// The actor's type and its dependency, to activate it on any node.
+  /// The actor's type, to activate it on any node.
   let actorType: String
-  let dependencyType: String
-  let dependency: Data
 
-  init<A: VirtualActor, D: Codable & Sendable>(id: VirtualActorID, actorType: A.Type, dependency: D) throws {
-    guard let actorType = _mangledTypeName(A.self), let dependencyType = _mangledTypeName(D.self) else {
+  init<A: VirtualActor>(id: VirtualActorID, actorType: A.Type) throws {
+    guard let actorType = _mangledTypeName(A.self) else {
       throw VirtualActorReferenceError.unnamedType
     }
     self.id = id
     self.actorType = actorType
-    self.dependencyType = dependencyType
-    self.dependency = try JSONEncoder().encode(dependency)
   }
 
   /// The current instance's ID, activated through `router` if it isn't running.
   func instanceID(using router: VirtualNodeRouter) async throws -> ClusterSystem.ActorID {
-    guard let actorType = _typeByName(self.actorType) as? any VirtualActor.Type,
-      let dependencyType = _typeByName(self.dependencyType) as? any (Codable & Sendable).Type
-    else {
+    guard let actorType = _typeByName(self.actorType) as? any VirtualActor.Type else {
       throw VirtualActorReferenceError.unknownType
     }
-    let dependency = try JSONDecoder().decode(dependencyType, from: self.dependency)
-    return try await Self.instanceID(of: actorType, identifiedBy: self.id, dependency: dependency, using: router)
+    return try await Self.instanceID(of: actorType, identifiedBy: self.id, using: router)
   }
 
-  private static func instanceID<A: VirtualActor, D: Codable & Sendable>(
+  private static func instanceID<A: VirtualActor>(
     of actorType: A.Type,
     identifiedBy id: VirtualActorID,
-    dependency: D,
     using router: VirtualNodeRouter
   ) async throws -> ClusterSystem.ActorID {
-    let actor: A = try await router.getActor(identifiedBy: id, dependency: dependency)
+    let actor: A = try await router.getActor(identifiedBy: id)
     return actor.id
   }
 }
 
 public enum VirtualActorReferenceError: Error, Codable, Sendable {
-  /// The actor or dependency type has no runtime name, e.g. because it's private.
+  /// The actor's type has no runtime name, e.g. because it's private.
   case unnamedType
-  /// This node doesn't know the actor or dependency type of a reference it received.
+  /// This node doesn't know the actor type of a reference it received.
   case unknownType
 }
 
 extension ActorMetadataKeys {
-  /// Marks a reference to a virtual actor, made by ``ClusterVirtualActorsPlugin/reference(identifiedBy:dependency:)``.
+  /// Marks a reference to a virtual actor, made by ``ClusterVirtualActorsPlugin/getActor(identifiedBy:)``.
   var virtualActor: Key<VirtualActorAddress> { "$virtualActor" }
   /// Marks an instance of a virtual actor, with which one it is. It stays on the node it runs on.
   var virtualActorInstance: Key<VirtualActorID> { "$virtualActorInstance" }

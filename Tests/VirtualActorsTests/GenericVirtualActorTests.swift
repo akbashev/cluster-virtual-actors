@@ -22,7 +22,7 @@ struct GenericVirtualActorTests {
       self.actorSystem = actorSystem
     }
 
-    static func spawn(on actorSystem: ClusterSystem, dependency: any Sendable & Codable) async throws -> Store {
+    static func spawn(on actorSystem: ClusterSystem, id: VirtualActorID) async throws -> Store {
       Store(actorSystem: actorSystem)
     }
 
@@ -46,8 +46,7 @@ struct GenericVirtualActorTests {
     try await system.cluster.joined(within: .seconds(10))
 
     let store: Store<Numbers> = try await system.virtualActors.getActor(
-      identifiedBy: VirtualActorID(rawValue: "numbers"),
-      dependency: Store<Numbers>.None()
+      identifiedBy: VirtualActorID(rawValue: "numbers")
     )
 
     #expect(try await store.echo(42) == 42)

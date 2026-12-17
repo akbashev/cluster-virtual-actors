@@ -11,8 +11,9 @@ struct VirtualActorsMacrosTests {
     "VirtualActor": VirtualActorMacro.self
   ]
 
+  /// An actor whose initializer takes its system alone is made from it.
   @Test
-  func testActorWithoutDependency() throws {
+  func anActorMadeFromItsSystem() throws {
     assertMacroExpansion(
       """
       @VirtualActor
@@ -30,12 +31,38 @@ struct VirtualActorsMacrosTests {
 
             public static func spawn(
               on actorSystem: ClusterSystem,
-              dependency: any Sendable & Codable
+              id: VirtualActorID
             ) async throws -> Self {
               return Self(actorSystem: actorSystem)
             }
+        }
 
-            public struct None: Codable, Sendable {
+        extension Greeter: VirtualActor {
+        }
+        """,
+      macros: testMacros
+    )
+  }
+
+  /// An actor with no initializer of its own is made by the synthesized one.
+  @Test
+  func anActorWithNoInitializerOfItsOwn() throws {
+    assertMacroExpansion(
+      """
+      @VirtualActor
+      distributed actor Greeter {
+        distributed func greet() -> String { "hello" }
+      }
+      """,
+      expandedSource: """
+        distributed actor Greeter {
+          distributed func greet() -> String { "hello" }
+
+            public static func spawn(
+              on actorSystem: ClusterSystem,
+              id: VirtualActorID
+            ) async throws -> Self {
+              return Self(actorSystem: actorSystem)
             }
         }
 
@@ -46,31 +73,29 @@ struct VirtualActorsMacrosTests {
     )
   }
 
+  /// An actor whose initializer takes its id is given the id it's asked for by, its `async` and `throws` matched.
   @Test
-  func testActorWithAsyncInit() throws {
+  func anActorGivenItsID() throws {
     assertMacroExpansion(
       """
       @VirtualActor
       distributed actor Greeter {
-        init(actorSystem: ClusterSystem) async {
+        init(actorSystem: ClusterSystem, id: VirtualActorID) async throws {
           self.actorSystem = actorSystem
         }
       }
       """,
       expandedSource: """
         distributed actor Greeter {
-          init(actorSystem: ClusterSystem) async {
+          init(actorSystem: ClusterSystem, id: VirtualActorID) async throws {
             self.actorSystem = actorSystem
           }
 
             public static func spawn(
               on actorSystem: ClusterSystem,
-              dependency: any Sendable & Codable
+              id: VirtualActorID
             ) async throws -> Self {
-              return await Self(actorSystem: actorSystem)
-            }
-
-            public struct None: Codable, Sendable {
+              return try await Self(actorSystem: actorSystem, id: id)
             }
         }
 
@@ -81,37 +106,29 @@ struct VirtualActorsMacrosTests {
     )
   }
 
+  /// An actor whose initializers all take more than its system and its id is made as its node was told.
   @Test
-  func testActorWithDependency() throws {
+  func anActorThatNeedsMoreIsMadeAsItsNodeWasTold() throws {
     assertMacroExpansion(
       """
       @VirtualActor
       distributed actor Greeter {
-        struct Dependency: Codable, Sendable {
-          let greeting: String
-        }
-        init(actorSystem: ClusterSystem, dependency: Dependency) {
+        init(actorSystem: ClusterSystem, id: VirtualActorID, greeting: String) {
           self.actorSystem = actorSystem
         }
       }
       """,
       expandedSource: """
         distributed actor Greeter {
-          struct Dependency: Codable, Sendable {
-            let greeting: String
-          }
-          init(actorSystem: ClusterSystem, dependency: Dependency) {
+          init(actorSystem: ClusterSystem, id: VirtualActorID, greeting: String) {
             self.actorSystem = actorSystem
           }
 
             public static func spawn(
               on actorSystem: ClusterSystem,
-              dependency: any Sendable & Codable
+              id: VirtualActorID
             ) async throws -> Self {
-              guard let dependency = dependency as? Dependency else {
-                throw VirtualActorError.spawnDependencyTypeMismatch
-              }
-              return Self(actorSystem: actorSystem, dependency: dependency)
+              return try await actorSystem.virtualActors.make(Self.self, identifiedBy: id, on: actorSystem)
             }
         }
 
@@ -122,28 +139,27 @@ struct VirtualActorsMacrosTests {
     )
   }
 
+  /// An actor with its own `spawn` keeps it.
   @Test
-  func testActorWithCustomSpawnKeepsIt() throws {
+  func anActorWithItsOwnSpawnKeepsIt() throws {
     assertMacroExpansion(
       """
       @VirtualActor
       distributed actor Greeter {
-        struct None: Codable, Sendable {}
         init(actorSystem: ClusterSystem) {
           self.actorSystem = actorSystem
         }
-        static func spawn(on actorSystem: ClusterSystem, dependency: any Sendable & Codable) async throws -> Greeter {
+        static func spawn(on actorSystem: ClusterSystem, id: VirtualActorID) async throws -> Greeter {
           Greeter(actorSystem: actorSystem)
         }
       }
       """,
       expandedSource: """
         distributed actor Greeter {
-          struct None: Codable, Sendable {}
           init(actorSystem: ClusterSystem) {
             self.actorSystem = actorSystem
           }
-          static func spawn(on actorSystem: ClusterSystem, dependency: any Sendable & Codable) async throws -> Greeter {
+          static func spawn(on actorSystem: ClusterSystem, id: VirtualActorID) async throws -> Greeter {
             Greeter(actorSystem: actorSystem)
           }
         }

@@ -8,7 +8,7 @@ struct PlacementTests {
   distributed actor Placed: VirtualActor {
     typealias ActorSystem = ClusterSystem
 
-    static func spawn(on actorSystem: ClusterSystem, dependency: any Sendable & Codable) async throws -> Placed {
+    static func spawn(on actorSystem: ClusterSystem, id: VirtualActorID) async throws -> Placed {
       Placed(actorSystem: actorSystem)
     }
 
@@ -44,8 +44,7 @@ struct PlacementTests {
     var counts: [Cluster.Node: Int] = [:]
     for index in 0..<60 {
       let placed: Placed = try await first.virtualActors.getActor(
-        identifiedBy: VirtualActorID(rawValue: "placed-\(index)"),
-        dependency: Never?.none
+        identifiedBy: VirtualActorID(rawValue: "placed-\(index)")
       )
       counts[try await placed.node(), default: 0] += 1
     }
@@ -58,7 +57,7 @@ struct PlacementTests {
     typealias ActorSystem = ClusterSystem
     static var placement: Placement { .require(["apple"]) }
 
-    static func spawn(on actorSystem: ClusterSystem, dependency: any Sendable & Codable) async throws -> OnApple {
+    static func spawn(on actorSystem: ClusterSystem, id: VirtualActorID) async throws -> OnApple {
       OnApple(actorSystem: actorSystem)
     }
 
@@ -69,7 +68,7 @@ struct PlacementTests {
     typealias ActorSystem = ClusterSystem
     static var placement: Placement { .require(["gpu"]) }
 
-    static func spawn(on actorSystem: ClusterSystem, dependency: any Sendable & Codable) async throws -> OnGPU {
+    static func spawn(on actorSystem: ClusterSystem, id: VirtualActorID) async throws -> OnGPU {
       OnGPU(actorSystem: actorSystem)
     }
 
@@ -97,13 +96,11 @@ struct PlacementTests {
     for index in 0..<40 {
       // Asked from the Linux node: where the caller is doesn't matter.
       let apple: OnApple = try await linux.virtualActors.getActor(
-        identifiedBy: VirtualActorID(rawValue: "on-apple-\(index)"),
-        dependency: Never?.none
+        identifiedBy: VirtualActorID(rawValue: "on-apple-\(index)")
       )
       onApple.insert(try await apple.node())
       let placed: Placed = try await linux.virtualActors.getActor(
-        identifiedBy: VirtualActorID(rawValue: "anywhere-\(index)"),
-        dependency: Never?.none
+        identifiedBy: VirtualActorID(rawValue: "anywhere-\(index)")
       )
       anywhere[try await placed.node(), default: 0] += 1
     }
@@ -113,8 +110,7 @@ struct PlacementTests {
 
     // A reference is made without the actor; the first call activates it, and there's nowhere to.
     let gpu: OnGPU = try await mac.virtualActors.getActor(
-      identifiedBy: VirtualActorID(rawValue: "on-gpu"),
-      dependency: Never?.none
+      identifiedBy: VirtualActorID(rawValue: "on-gpu")
     )
     do {
       try await gpu.ping()
